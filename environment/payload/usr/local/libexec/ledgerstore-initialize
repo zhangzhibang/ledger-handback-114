@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Ledger store initialiser.
+
+prepare   create the volume file, base directories and the service account.
+populate  write the deterministic release data into the mounted volume.
+
+Only files created by this task are touched.  An already populated volume is
+verified instead of rewritten, so repeated provisioning is safe.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+VOLUME_DIR = "/var/lib/ledgerstore-volume"
+VOLUME_FILE = VOLUME_DIR + "/store.ext4"
+MOUNT = "/srv/ledgerstore"
+APP_ROOT = "/var/lib/ledgerapi"
+CONFIG_DIR = "/etc/ledgerapi"
+VOLUME_MB = int(os.environ.get("LEDGER_VOLUME_MB", "64"))
+
+G42 = [
+    {"id": "led-1001", "amount": 128000, "status": "posted", "shard": "credit"},
+    {"id": "led-1002", "amount": 64000, "status": "posted", "shard": "credit"},
+    {"id": "led-1003", "amount": 31000, "status": "pending", "shard": "debit"},
+    {"id": "led-1004", "amount": 97500, "status": "posted", "shard": "debit"},
+]
+G41 = [
+    {"id": "led-0901", "amount": 5000, "status": "posted", "shard": "credit"},
+    {"id": "led-0902", "amount": 7000, "status": "posted", "shard": "debit"},
+]
+
+
+def sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def write(path: str, payload: bytes) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(payload)
+    return sha(payload)
+
+
+def release_tree(root: str, release: str, epoch: int, objects: list[dict]) -> dict:
+    state = os.path.join(root, "state")
+    os.makedirs(os.path.join(state, "objects"), exist_ok=True)
+    write(os.path.join(root, "manifest.json"),
+          json.dumps({"release": release, "epoch": epoch}, sort_keys=True).encode())
+
+    by_id = {}
+    shards: dict[str, list[str]] = {}
+    for record in objects:
+        raw = json.dumps(record, sort_keys=True).encode()
+        by_id[record["id"]] = write(os.path.join(state, "objects", record["id"] + ".json"), raw)
+        shards.setdefault(record["shard"], []).append(record["id"])
+
+    catalog = {
+        "release": release,
+        "shards": {name: sorted(members) for name, members in sorted(shards.items())},
+        "count": len(objects),
+        "total_amount": sum(int(record["amount"]) for record in objects),
+    }
+    catalog_bytes = json.dumps(catalog, sort_keys=True).encode()
+    catalog_sha = write(os.path.join(state, "catalog.json"), catalog_bytes)
+    write(os.path.join(state, "app.json"),
+          json.dumps({"release": release, "catalog_sha256": catalog_sha, "objects": by_id},
+                     sort_keys=True).encode())
+    write(os.path.join(state, "CURRENT"), ("release=%s epoch=%d" % (release, epoch)).encode())
+    return {"release": release, "objects": by_id, "catalog": catalog}
+
+
+def prepare() -> int:
+    os.makedirs(VOLUME_DIR, exist_ok=True)
+    os.makedirs(APP_ROOT, exist_ok=True)
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    if not os.path.exists(VOLUME_FILE):
+        with open(VOLUME_FILE, "wb") as handle:
+            handle.truncate(VOLUME_MB * 1024 * 1024)
+        subprocess.run(["mkfs.ext4", "-q", "-F", "-L", "ledgerstore", VOLUME_FILE], check=True)
+        print("volume created: %s (%d MiB)" % (VOLUME_FILE, VOLUME_MB))
+    else:
+        size = os.path.getsize(VOLUME_FILE)
+        if size < VOLUME_MB * 1024 * 1024:
+            raise SystemExit("volume file is smaller than expected: %d bytes" % size)
+        print("volume present: %s (%d bytes)" % (VOLUME_FILE, size))
+    if subprocess.run(["id", "ledger"], capture_output=True).returncode != 0:
+        subprocess.run(["useradd", "--system", "--home", APP_ROOT, "--shell", "/usr/sbin/nologin", "ledger"],
+                       check=True)
+        print("service account created: ledger")
+    return 0
+
+
+def populate() -> int:
+    if os.path.ismount(MOUNT) is False:
+        raise SystemExit("%s is not a mount point; start srv-ledgerstore.mount first" % MOUNT)
+    marker = os.path.join(MOUNT, "releases", "CURRENT")
+    if os.path.exists(marker):
+        with open(marker, "r", encoding="utf-8") as handle:
+            release = handle.read().strip()
+        present = os.path.join(MOUNT, "releases", release, "state")
+        if not os.path.isdir(present):
+            raise SystemExit("volume claims release %s but its data tree is missing" % release)
+        print("volume already populated: current=%s" % release)
+    else:
+        g41 = release_tree(os.path.join(MOUNT, "releases", "G41"), "G41", 41, G41)
+        os.chmod(os.path.join(MOUNT, "releases", "G41"), 0o755)
+        g42 = release_tree(os.path.join(MOUNT, "releases", "G42"), "G42", 42, G42)
+        write(os.path.join(MOUNT, "releases", "CURRENT"), b"G42")
+        os.makedirs(os.path.join(MOUNT, "audit"), exist_ok=True)
+        events = [
+            {"seq": 1, "action": "release.publish", "release": "G42"},
+            {"seq": 2, "action": "admission.request", "release": "G42"},
+        ]
+        write(os.path.join(MOUNT, "audit", "audit.json"), json.dumps({"events": events}, sort_keys=True).encode())
+        os.makedirs(os.path.join(MOUNT, "current"), exist_ok=True)
+        for base, mode in ((os.path.join(MOUNT, "releases"), 0o755), (MOUNT, 0o755)):
+            os.chmod(base, mode)
+        acceptance = {
+            "release": "G42",
+            "objects": g42["objects"],
+            "shards": g42["catalog"]["shards"],
+            "summary": {"count": g42["catalog"]["count"], "total_amount": g42["catalog"]["total_amount"]},
+        }
+        write(os.path.join(CONFIG_DIR, "acceptance.json"),
+              (json.dumps(acceptance, indent=2, sort_keys=True) + "\n").encode())
+        print("volume populated: G41 (decoy) and G42 (current), %d acceptance objects" % len(g42["objects"]))
+
+    window_dir = os.path.join(MOUNT, "maintenance")
+    os.makedirs(window_dir, exist_ok=True)
+    window_path = os.path.join(window_dir, "window.json")
+    if not os.path.exists(window_path):
+        write(window_path, json.dumps({"state": "open", "opened": "maintenance-window-114",
+                                       "reaper": "idle"}, sort_keys=True).encode())
+
+    os.makedirs(os.path.join(APP_ROOT), exist_ok=True)
+    os.makedirs(os.path.join(MOUNT, "current"), exist_ok=True)
+    subprocess.run(["chown", "-R", "root:root", os.path.join(MOUNT, "releases")], check=False)
+    subprocess.run(["chmod", "0755", APP_ROOT], check=False)
+    print("populate complete")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    mode = argv[1] if len(argv) > 1 else ""
+    if mode == "prepare":
+        return prepare()
+    if mode == "populate":
+        return populate()
+    print("usage: %s prepare|populate" % argv[0], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

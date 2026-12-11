@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic ledger hand-back self-heal
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Unit=ledger-selfheal.service
+
+[Install]
+WantedBy=timers.target

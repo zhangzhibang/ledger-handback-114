@@ -1,0 +1,10 @@
+[Unit]
+Description=Ledger business admission
+Requires=ledgerapi.service
+After=ledgerapi.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /opt/ledgerapi/admission.py
+TimeoutStartSec=60

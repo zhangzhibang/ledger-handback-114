@@ -1,0 +1,37 @@
+#!/bin/sh
+# 发布应用数据视图：把 current/state 绑定到 /var/lib/ledgerapi。
+set -eu
+
+SOURCE=/srv/ledgerstore/current/state
+TARGET=/var/lib/ledgerapi
+
+is_mounted() {
+    awk -v t="$1" '$5 == t { found = 1 } END { exit found ? 0 : 1 }' /proc/self/mountinfo
+}
+
+start() {
+    [ -d "$SOURCE" ] || { echo "state root missing: $SOURCE" >&2; exit 3; }
+    [ -f "$SOURCE/CURRENT" ] || { echo "state marker missing: $SOURCE/CURRENT" >&2; exit 3; }
+    if is_mounted "$TARGET"; then
+        echo "refusing to stack a second view on $TARGET" >&2
+        exit 5
+    fi
+    mkdir -p "$TARGET"
+    mount --bind "$SOURCE" "$TARGET"
+    echo "published $SOURCE -> $TARGET"
+}
+
+stop() {
+    if is_mounted "$TARGET"; then
+        umount "$TARGET"
+        echo "data view removed from $TARGET"
+    else
+        echo "no data view mounted at $TARGET"
+    fi
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    *) echo "usage: $0 start|stop" >&2; exit 2 ;;
+esac

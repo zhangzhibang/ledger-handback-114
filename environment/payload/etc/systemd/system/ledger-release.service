@@ -1,0 +1,12 @@
+[Unit]
+Description=Ledger release publisher (an open publish intent blocks hand-back)
+Requires=srv-ledgerstore.mount
+After=srv-ledgerstore.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/ledger-release start
+ExecStop=/usr/local/libexec/ledger-release stop
+TimeoutStartSec=30
+TimeoutStopSec=30

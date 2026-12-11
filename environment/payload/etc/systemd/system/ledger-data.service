@@ -1,0 +1,10 @@
+[Unit]
+Description=Ledger data view publisher
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/ledger-data start
+ExecStop=/usr/local/libexec/ledger-data stop
+TimeoutStartSec=30
+TimeoutStopSec=30

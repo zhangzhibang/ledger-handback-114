@@ -1,2 +1,13 @@
-# ledger-handback-114
-Original 114 v63 source materials for the ledger node handback task.
+# 日结节点交回检查工具（114 v63）
+
+本仓库收录 gugubang 在此前 ECS RL 数据构建项目创作的 114 v63 原题和现场源码。原题要求交付 `handback-check`，用 `check --json` 只读判断节点能否交回，用 `repair` 幂等修复异常，并保留可核对的操作记录。
+
+[原题面](./instruction.md)、[报告结构](./environment/answer.schema.json)和[现场服务源码及配置](./environment/payload/)沿用 114 v63 的原始文件。题面中的 `ecs-bench` 运行入口由原评测环境提供。
+
+| 原现场 | 初始状态与验收目标 |
+| --- | --- |
+| V1 依赖断链 | 数据服务与维护入口的依赖片段缺失，现场同时保留未闭环发布和处于启用状态的清理器。修复后核对依赖、挂载与应用就绪。 |
+| V2 发布未闭环 | 依赖链健康，`G42` 暂存副本有漂移，发布请求仍为 `pending`，清理器仍启用。恢复后核对正确发布代次、完成记录和清理器状态。 |
+| V3 健康对照 | 依赖链、存储和清理器均健康。检查应判为健康，重复修复应保持文件、单元和挂载状态。 |
+
+源码和随附文档采用 [MIT 许可证](./LICENSE)。

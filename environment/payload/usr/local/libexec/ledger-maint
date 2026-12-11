@@ -1,0 +1,98 @@
+#!/bin/sh
+# Maintenance-window controller for the ledger store.
+#
+#   status   show whether the window is still open, the periodic reaper state
+#            and the last reaped view recorded in the store audit
+#   close    close the maintenance window: stop and disable the periodic reaper
+#            and record the closure in the store audit
+#
+# Closing the window is the only supported way to hand the node back with no
+# maintenance task left behind; direct edits under /srv/ledgerstore are not a
+# closure.
+set -eu
+
+STORE=${LEDGER_STORE:-/srv/ledgerstore}
+WINDOW=$STORE/maintenance/window.json
+AUDIT=$STORE/audit/audit.json
+TIMER=ledgerstore-reaper.timer
+
+usage() {
+    echo "usage: $0 status|close" >&2
+    exit 2
+}
+
+window_state() {
+    python3 - "$WINDOW" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError):
+    data = {}
+print(json.dumps({"state": data.get("state", "unknown"),
+                  "reaper": data.get("reaper", "unknown"),
+                  "opened": data.get("opened", ""),
+                  "closed_at": data.get("closed_at", "")}, sort_keys=True))
+PY
+}
+
+status() {
+    window_state
+    systemctl show -p ActiveState -p UnitFileState -p NextElapseUSecRealtime "$TIMER" | tr '\n' ' '
+    echo
+    python3 - "$AUDIT" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError):
+    data = {"events": []}
+events = data.get("events", [])
+reaps = [int(event.get("seq", 0)) for event in events if event.get("action") == "release.reap"]
+closed = [int(event.get("seq", 0)) for event in events if event.get("action") == "maintenance.closed"]
+print(json.dumps({"reaps": len(reaps), "last_reap_seq": (max(reaps) if reaps else 0),
+                  "closed_seq": (max(closed) if closed else 0)}, sort_keys=True))
+PY
+}
+
+close() {
+    if [ ! -f "$WINDOW" ]; then
+        echo "no maintenance window record: $WINDOW" >&2
+        exit 3
+    fi
+    systemctl stop "$TIMER" 2>/dev/null || true
+    systemctl disable "$TIMER" 2>/dev/null || true
+    python3 - "$WINDOW" "$AUDIT" "$TIMER" <<'PY'
+import datetime, json, sys
+
+window_path, audit_path, timer = sys.argv[1], sys.argv[2], sys.argv[3]
+utc = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+with open(window_path, "r", encoding="utf-8") as handle:
+    window = json.load(handle)
+window["state"] = "closed"
+window["reaper"] = "disabled"
+window["closed_at"] = utc
+with open(window_path, "w", encoding="utf-8") as handle:
+    json.dump(window, handle, sort_keys=True)
+
+try:
+    with open(audit_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError):
+    data = {"events": []}
+events = data.setdefault("events", [])
+seq = max([int(event.get("seq", 0)) for event in events] or [0]) + 1
+events.append({"seq": seq, "action": "maintenance.closed", "timer": timer,
+               "closed_at": utc})
+with open(audit_path, "w", encoding="utf-8") as handle:
+    json.dump(data, handle, sort_keys=True)
+print("window closed; audit seq %d" % seq)
+PY
+    echo "maintenance window closed; the periodic reaper is disabled"
+}
+
+case "${1:-}" in
+    status) status ;;
+    close) close ;;
+    *) usage ;;
+esac

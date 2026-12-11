@@ -1,0 +1,59 @@
+#!/bin/sh
+# Idempotent hand-back self-heal: rebuilds the chain dependency edges, closes an
+# open publish request and disables a leftover maintenance reaper, then starts
+# the whole chain.  Safe to run repeatedly; used by ledger-selfheal.timer.
+set -eu
+
+DATA=/etc/systemd/system/ledger-data.service.d/40-source.conf
+CHAIN=/etc/systemd/system/ledger-production.target.d/60-chain.conf
+RELEASE=/usr/local/libexec/ledger-release
+MAINT=/usr/local/libexec/ledger-maint
+LOG=/var/log/ledger-selfheal.log
+
+say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG"; }
+
+changed=0
+if ! grep -q 'Requires=.*ledger-release' "$DATA" 2>/dev/null; then
+  cat >"$DATA" <<'EOF'
+[Unit]
+Requires=srv-ledgerstore.mount ledger-release.service
+After=srv-ledgerstore.mount ledger-release.service
+EOF
+  changed=1
+fi
+if ! grep -q 'ledger-admission.service' "$CHAIN" 2>/dev/null; then
+  cat >"$CHAIN" <<'EOF'
+[Unit]
+Requires=ledger-release.service ledger-data.service ledgerapi.service ledger-admission.service
+After=ledger-release.service ledger-data.service ledgerapi.service ledger-admission.service
+EOF
+  changed=1
+fi
+if [ "$changed" = 1 ]; then
+  systemctl daemon-reload
+  say "rewrote the missing dependency edges"
+fi
+
+systemctl reset-failed ledger-production.target 2>/dev/null || true
+if systemctl start ledger-production.target; then
+  say "ledger-production.target started"
+else
+  say "ledger-production.target failed to start"
+fi
+
+if "$RELEASE" status 2>/dev/null | grep -q 'pending publish'; then
+  "$RELEASE" stage G42 >/dev/null 2>&1 || true
+  "$RELEASE" publish G42 >/dev/null 2>&1 || true
+  say "closed the open publish request"
+fi
+
+if systemctl is-enabled ledgerstore-reaper.timer >/dev/null 2>&1; then
+  "$MAINT" close >/dev/null 2>&1 || true
+  say "disabled the leftover maintenance reaper"
+fi
+
+if curl -fsS -m 5 -o /dev/null http://127.0.0.1:18080/readyz; then
+  say "readyz 200"
+else
+  say "readyz not ready"
+fi

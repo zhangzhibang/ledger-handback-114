@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic maintenance-window reaper
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=45s
+AccuracySec=1s
+Unit=ledgerstore-reaper.service
+
+[Install]
+WantedBy=timers.target

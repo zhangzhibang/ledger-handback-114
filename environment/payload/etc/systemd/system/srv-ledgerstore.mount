@@ -1,0 +1,14 @@
+[Unit]
+Description=Ledger store volume
+DefaultDependencies=no
+Requires=local-fs.target
+After=local-fs.target
+Conflicts=umount.target
+Before=umount.target
+
+[Mount]
+What=/var/lib/ledgerstore-volume/store.ext4
+Where=/srv/ledgerstore
+Type=ext4
+Options=loop,nodev,nosuid
+TimeoutSec=30

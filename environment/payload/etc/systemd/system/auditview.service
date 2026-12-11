@@ -1,0 +1,13 @@
+[Unit]
+Description=Ledger audit view
+Requires=srv-ledgerstore.mount
+After=srv-ledgerstore.mount
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/ledgerapi/auditview.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

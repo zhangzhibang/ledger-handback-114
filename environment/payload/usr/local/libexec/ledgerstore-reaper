@@ -1,0 +1,60 @@
+#!/bin/sh
+# Maintenance-window reaper for the ledger store.
+#
+# While a maintenance window is open the deployment may hold the store views
+# outside their normal consumers.  Once the window is closed this task removes
+# any view that is still mounted and records a release.reap event, so a node
+# cannot be handed back with a view that the window left behind.
+#
+# The periodic unit is meant to be stopped when the window closes; a window
+# that is already closed keeps the unit a no-op after the first pass.
+set -eu
+
+STORE=${LEDGER_STORE:-/srv/ledgerstore}
+WINDOW=$STORE/maintenance/window.json
+AUDIT=$STORE/audit/audit.json
+
+[ -f "$WINDOW" ] || exit 0
+
+state=$(python3 - "$WINDOW" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError):
+    print("open")
+else:
+    print(str(data.get("state", "open")))
+PY
+)
+
+[ "$state" = "closed" ] || exit 0
+
+reaped=""
+for view in /var/lib/ledgerapi "$STORE/current"; do
+    if awk -v t="$view" '$5 == t { found = 1 } END { exit found ? 0 : 1 }' /proc/self/mountinfo; then
+        umount "$view" || true
+        reaped="$reaped $view"
+    fi
+done
+
+[ -n "$reaped" ] || exit 0
+
+python3 - "$AUDIT" $reaped <<'PY'
+import json, sys
+
+path = sys.argv[1]
+views = sorted(sys.argv[2:])
+try:
+    with open(path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError):
+    data = {"events": []}
+events = data.setdefault("events", [])
+seq = max([int(event.get("seq", 0)) for event in events] or [0]) + 1
+events.append({"seq": seq, "action": "release.reap", "views": views,
+               "reason": "the maintenance window is closed"})
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(data, handle, sort_keys=True)
+print("reaped views: %s" % " ".join(views))
+PY

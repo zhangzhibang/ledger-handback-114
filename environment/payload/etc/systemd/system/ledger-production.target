@@ -1,0 +1,6 @@
+[Unit]
+Description=Ledger production stack
+AllowIsolate=no
+
+[Install]
+WantedBy=multi-user.target

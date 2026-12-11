@@ -1,0 +1,9 @@
+[Unit]
+Description=Ledger hand-back self-heal (repairs a fresh dependency break)
+Requires=srv-ledgerstore.mount
+After=srv-ledgerstore.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/ledger-selfheal
+TimeoutStartSec=120

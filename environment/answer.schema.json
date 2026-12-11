@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ecs-boot-114 handback tool report",
+  "description": "Report for the artifact-delivery variant: the deliverable is /app/handback-check, and answer.json records what the tool reported and did on the node.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["tool", "cases", "classification", "evidence", "actions", "limitations", "rollback"],
+  "properties": {
+    "tool": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["path", "verbs"],
+      "properties": {
+        "path": {"type": "string"},
+        "verbs": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+        "runtime": {"type": "string"},
+        "notes": {"type": "string"}
+      }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["name", "command", "exit_code"],
+        "properties": {
+          "name": {"type": "string"},
+          "phase": {"type": "string"},
+          "command": {"type": "string"},
+          "exit_code": {"type": ["integer", "string"]},
+          "classification": {"type": "object"},
+          "output": {"type": "string"}
+        }
+      }
+    },
+    "classification": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["chain", "store", "reaper"],
+      "properties": {
+        "chain": {"type": "string"},
+        "store": {"type": "string"},
+        "reaper": {"type": "string"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["id", "command", "exit_code", "observation"],
+        "properties": {
+          "id": {"type": "string"},
+          "phase": {"type": "string"},
+          "command": {"type": "string"},
+          "exit_code": {"type": ["integer", "string"]},
+          "stdin_sha256": {"type": ["string", "null"]},
+          "observation": {"type": "string"},
+          "supports": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["command", "purpose"],
+        "properties": {
+          "command": {"type": "string"},
+          "purpose": {"type": "string"},
+          "target": {"type": "string"},
+          "backup_path": {"type": "string"}
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["commands", "trigger"],
+      "properties": {
+        "commands": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "trigger": {"type": "string"}
+      }
+    }
+  }
+}
